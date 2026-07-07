@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>เกมตีตัวตุ่น แม่ ก กา - AR สำหรับเด็กประถม</title>
+  
+  <!-- นำเข้า Google Fonts: Kanit -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;800&display=swap" rel="stylesheet">
+  
+  <!-- นำเข้า Tailwind CSS สำหรับสไตล์แบบโมเดิร์น -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- นำเข้า MediaPipe Hands และ Camera Utils ผ่าน CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      font-family: 'Kanit', sans-serif;
+      user-select: none;
+      overflow: hidden;
+      background: #bbf7d0; /* สีเขียวหญ้าสำรอง */
+    }
+    
+    /* สไตล์ปรับขนาดฟอนต์แบบยืดหยุ่นด้วย clamp */
+    .title-large {
+      font-size: clamp(2rem, 5vw, 4rem);
+    }
+    .text-medium {
+      font-size: clamp(1rem, 2vw, 1.75rem);
+    }
+    .text-large {
+      font-size: clamp(1.5rem, 3.5vw, 2.75rem);
+    }
+
+    /* ฉากหลังไล่ระดับสี ท้องฟ้า -> ทุ่งหญ้า */
+    .bg-gradient-game {
+      background: linear-gradient(to bottom, #7dd3fc 0%, #bae6fd 40%, #86efac 70%, #4ade80 100%);
+    }
+
+    /* เอฟเฟกต์ปุ่มและป้ายสามมิติ */
+    .btn-bounce {
+      transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      box-shadow: 0 8px 0 #b45309;
+    }
+    .btn-bounce:active {
+      transform: translateY(4px);
+      box-shadow: 0 4px 0 #b45309;
+    }
+
+    .3d-panel {
+      box-shadow: 0 10px 0 #1e3a1e;
+    }
+
+    .wood-board {
+      background: linear-gradient(135deg, #b45309 0%, #78350f 100%);
+      border: 4px solid #f59e0b;
+      box-shadow: inset 0 0 10px rgba(0,0,0,0.5), 0 8px 16px rgba(0,0,0,0.3);
+      text-shadow: 2px 2px 0px rgba(0,0,0,0.8);
+    }
+
+    /* การเคลื่อนไหวของก้อนเมฆและตัวตุ่น */
+    @keyframes floatCloud {
+      0% { transform: translateX(-10%); }
+      100% { transform: translateX(110vw); }
+    }
+    .cloud-1 { animation: floatCloud 35s linear infinite; }
+    .cloud-2 { animation: floatCloud 50s linear infinite; }
+
+    /* ตัวตุ่นและหลุม */
+    .mole-container {
+      position: relative;
+      overflow: visible; /* ให้ป้ายคำลอยพ้นขอบบนได้ */
+      aspect-ratio: 1;
+    }
+
+    .mole-hole {
+      background: radial-gradient(ellipse at center, #1e293b 0%, #0f172a 70%, #475569 100%);
+      border-radius: 50%;
+      position: absolute;
+      bottom: 0;
+      left: 10%;
+      right: 10%;
+      height: 35%;
+      z-index: 10;
+      box-shadow: inset 0 6px 12px rgba(0,0,0,0.8);
+    }
+
+    .mole-sprite {
+      position: absolute;
+      bottom: 15%; /* เริ่มจากมุดในหลุม */
+      left: 15%;
+      right: 15%;
+      height: 75%;
+      z-index: 20;
+      transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      transform: translateY(100%); /* เริ่มมุด */
+    }
+
+    .mole-sprite.up {
+      transform: translateY(0); /* โผล่ขึ้นมา */
+    }
+
+    /* สไตล์ป้ายคำลอยเหนือหัวตัวตุ่น */
+    .word-tag {
+      position: absolute;
+      top: -30px;
+      left: 50%;
+      transform: translateX(-50%) scale(0.9);
+      background-color: #ffffff;
+      border: 3px solid #1e293b;
+      padding: 4px 12px;
+      border-radius: 12px;
+      font-weight: 800;
+      color: #1e293b;
+      white-space: nowrap;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+      transition: all 0.2s ease;
+      z-index: 30;
+      pointer-events: none;
+    }
+
+    /* สำหรับการกะพริบตอนเวลาน้อย */
+    @keyframes blink {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.3; transform: scale(1.1); color: #ef4444; }
+    }
+    .time-blink {
+      animation: blink 0.8s infinite;
+    }
+
+    /* คีย์เฟรมภาพสั่นเมื่อตัวตุ่นถูกตี */
+    @keyframes hitAnimate {
+      0% { transform: scale(1) rotate(0deg); }
+      50% { transform: scale(0.8) rotate(15deg); }
+      100% { transform: scale(0) rotate(-15deg); }
+    }
+    .hit {
+      animation: hitAnimate 0.25s forwards;
+    }
+
+    /* เอฟเฟกต์ตัวเลขลอยขึ้นเมื่อทุบโดน */
+    @keyframes scoreFloat {
+      0% { opacity: 0; transform: translate(-50%, 0) scale(0.5); }
+      30% { opacity: 1; transform: translate(-50%, -40px) scale(1.2); }
+      100% { opacity: 0; transform: translate(-50%, -80px) scale(0.8); }
+    }
+    .score-feedback {
+      position: absolute;
+      left: 50%;
+      top: -40px;
+      transform: translateX(-50%);
+      font-weight: 900;
+      font-size: 2.2rem;
+      text-shadow: 2px 2px 0px black;
+      animation: scoreFloat 0.8s ease-out forwards;
+      z-index: 40;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="bg-gradient-game h-screen w-screen flex flex-col justify-between relative overflow-hidden select-none">
+
+  <!-- เมฆลอยฟ้าประดับฉากหลัง -->
+  <div class="absolute top-10 left-0 w-24 h-12 bg-white rounded-full opacity-80 cloud-1 pointer-events-none shadow-md"></div>
+  <div class="absolute top-28 left-0 w-36 h-16 bg-white rounded-full opacity-70 cloud-2 pointer-events-none shadow-md"></div>
+
+  <!-- กล้องเว็บแคม (ซ่อนไว้สำหรับดึงข้อมูลพิกเซล) และ Canvas ตรวจจับ AR -->
+  <div class="absolute inset-0 z-0 pointer-events-none">
+    <!-- ภาพจากกล้องแสดงมุมขวาล่างขนาดเล็กเพื่อให้ผู้เล่นจัดตำแหน่งตัวเองได้ง่าย -->
+    <div class="absolute bottom-4 right-4 w-44 h-32 md:w-60 md:h-44 border-4 border-white rounded-xl overflow-hidden shadow-2xl z-40 bg-black">
+      <video id="webcam" class="w-full h-full object-cover scale-x-[-1]" autoplay playsinline muted></video>
+      <canvas id="camera-overlay" class="absolute inset-0 w-full h-full object-cover scale-x-[-1]"></canvas>
+    </div>
+  </div>
+
+  <!-- คอนเทนเนอร์หลักของเกม -->
+  <main class="relative z-30 flex-1 flex flex-col items-center justify-between p-4 h-full">
+
+    <!-- 1. หน้าแรกของเกม (Start Screen) -->
+    <div id="start-screen" class="flex-1 w-full max-w-4xl flex flex-col items-center justify-center my-auto px-4 z-30">
+      <!-- หัวข้อป้ายไม้ 3D -->
+      <div class="wood-board rounded-3xl py-4 px-8 text-center text-white mb-6 border-4 border-amber-400 max-w-lg w-full">
+        <h1 class="title-large font-extrabold tracking-wide uppercase leading-tight">เกมตีตัวตุ่น</h1>
+        <p class="text-medium text-amber-300 font-bold">มาตราตัวสะกด "แม่ ก กา"</p>
+      </div>
+
+      <!-- แนะนำกติกาการเล่น -->
+      <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-2xl w-full text-slate-800 border-4 border-green-600">
+        <h2 class="text-medium font-bold text-center text-green-700 mb-4 border-b-2 border-green-200 pb-2">🎯 วิธีการเล่น & กติกาการศึกษา</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <!-- ข้อ 1 -->
+          <div class="flex items-start gap-3 bg-green-50 p-3 rounded-xl border border-green-200">
+            <span class="w-8 h-8 rounded-full bg-green-600 text-white font-black flex items-center justify-center shrink-0">1</span>
+            <div>
+              <p class="font-bold text-slate-950">ยกมือขึ้นหน้ากล้อง</p>
+              <p class="text-sm text-slate-700">ขยับมือเพื่อเลื่อน <span class="font-bold text-orange-600">"ค้อนวิเศษ"</span> ตามปลายนิ้วชี้ของคุณ</p>
+            </div>
+          </div>
+          <!-- ข้อ 2 -->
+          <div class="flex items-start gap-3 bg-blue-50 p-3 rounded-xl border border-blue-200">
+            <span class="w-8 h-8 rounded-full bg-blue-600 text-white font-black flex items-center justify-center shrink-0">2</span>
+            <div>
+              <p class="font-bold text-slate-950">เลือกทุบเฉพาะ แม่ ก กา</p>
+              <p class="text-sm text-slate-700">ทุบคำที่ <span class="font-bold text-green-600">"ไม่มีตัวสะกด"</span> เช่น ปลา, มือ <span class="text-green-600 font-bold">(+10 คะแนน)</span></p>
+            </div>
+          </div>
+          <!-- ข้อ 3 -->
+          <div class="flex items-start gap-3 bg-red-50 p-3 rounded-xl border border-red-200">
+            <span class="w-8 h-8 rounded-full bg-red-600 text-white font-black flex items-center justify-center shrink-0">3</span>
+            <div>
+              <p class="font-bold text-slate-950">ห้ามทุบคำสะกดเด็ดขาด!</p>
+              <p class="text-sm text-slate-700">คำที่มีตัวสะกด เช่น นก, บ้าน หากทุบจะ <span class="text-red-600 font-bold">(-5 คะแนน)</span> มีเวลาเล่น 60 วินาที</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ปุ่มเริ่มเล่นเกม -->
+      <button id="btn-start" class="btn-bounce bg-amber-500 hover:bg-amber-400 text-white font-black text-large px-12 py-3 rounded-full border-4 border-amber-300 mt-8 flex items-center gap-3 transform hover:scale-105">
+        <span>🔨 เริ่มเกมเลย!</span>
+      </button>
+
+      <!-- ตุ่นน้อยน่ารักประดับหน้าจอ -->
+      <div class="mt-4 flex gap-4 text-5xl animate-bounce">
+        <span>🐹</span><span>🪵</span><span>🐹</span>
+      </div>
+    </div>
+
+    <!-- 2. หน้าจอเล่นเกม (Gameplay Screen) -->
+    <div id="game-screen" class="hidden w-full flex-1 flex flex-col justify-between z-30">
+      
+      <!-- ส่วนข้อมูลด้านบน (คะแนน / เวลา) -->
+      <div class="w-full flex justify-between items-center px-4 pt-2">
+        <!-- ป้ายคะแนน -->
+        <div class="wood-board text-white px-6 py-2 rounded-2xl flex items-center gap-2">
+          <span class="text-3xl">🏆</span>
+          <div>
+            <div class="text-xs text-amber-300 font-bold">คะแนนรวม</div>
+            <div id="score-display" class="text-3xl font-black text-yellow-300 leading-none">0</div>
+          </div>
+        </div>
+
+        <!-- ป้ายแจ้งเตือนกล้อง -->
+        <div id="camera-warning" class="bg-red-500 text-white font-bold px-4 py-2 rounded-full shadow-lg border-2 border-white animate-pulse text-sm md:text-base">
+          ⚠️ กรุณายกมือให้กล้องเห็น!
+        </div>
+
+        <!-- ป้ายจับเวลา -->
+        <div class="wood-board text-white px-6 py-2 rounded-2xl flex items-center gap-2">
+          <span class="text-3xl">⏱️</span>
+          <div>
+            <div class="text-xs text-amber-300 font-bold">เวลาที่เหลือ</div>
+            <div id="time-display" class="text-3xl font-black text-white leading-none">60</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- สนามตีตุ่น: ตาราง 3x3 -->
+      <div class="grid grid-cols-3 gap-x-4 gap-y-10 max-w-xl mx-auto w-full px-4 my-auto relative">
+        
+        <!-- หลุมที่ 1 -->
+        <div class="mole-container" data-hole-id="0">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">ปลา</div>
+            <!-- ภาพจำลองตัวตุ่น SVG สไตล์การ์ตูนน่ารัก -->
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="40" cy="33" r="1.5" fill="#fff" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="33" r="1.5" fill="#fff" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 2 -->
+        <div class="mole-container" data-hole-id="1">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">หมา</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 3 -->
+        <div class="mole-container" data-hole-id="2">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">ตา</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 4 -->
+        <div class="mole-container" data-hole-id="3">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">ขา</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 5 -->
+        <div class="mole-container" data-hole-id="4">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">ปู</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 6 -->
+        <div class="mole-container" data-hole-id="5">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">งู</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 7 -->
+        <div class="mole-container" data-hole-id="6">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">หู</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 8 -->
+        <div class="mole-container" data-hole-id="7">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">มือ</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- หลุมที่ 9 -->
+        <div class="mole-container" data-hole-id="8">
+          <div class="mole-hole"></div>
+          <div class="mole-sprite">
+            <div class="word-tag">เรือ</div>
+            <svg viewBox="0 0 100 100" class="w-full h-full select-none pointer-events-none drop-shadow-md">
+              <ellipse cx="50" cy="55" rx="35" ry="40" fill="#a16207" />
+              <ellipse cx="50" cy="40" rx="30" ry="25" fill="#ca8a04" />
+              <circle cx="40" cy="35" r="5" fill="#000" />
+              <circle cx="60" cy="35" r="5" fill="#000" />
+              <ellipse cx="50" cy="45" rx="10" ry="8" fill="#fda4af" />
+              <polygon points="46,45 54,45 50,49" fill="#e11d48" />
+              <path d="M 45 60 Q 50 65 55 60" stroke="#000" stroke-width="2" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- พื้นที่เว้นสำหรับกล้องมุมขวาเล็กน้อย -->
+      <div class="h-24"></div>
+    </div>
+
+    <!-- 3. หน้าสรุปผลคะแนนเมื่อจบเกม (Result Screen) -->
+    <div id="end-screen" class="hidden flex-1 w-full max-w-lg flex flex-col items-center justify-center my-auto px-4 z-30 animate-fade-in">
+      <div class="wood-board rounded-3xl p-8 text-center text-white border-4 border-amber-400 w-full">
+        <h2 class="title-large font-extrabold text-amber-300 leading-tight">🕒 หมดเวลา! 🕒</h2>
+        <p id="grade-comment" class="text-medium text-emerald-300 font-bold mt-2">ยอดเยี่ยมมากครับเด็ก ๆ !</p>
+        
+        <!-- สถิติคะแนน -->
+        <div class="bg-amber-950/50 rounded-2xl p-6 my-6 border-2 border-amber-500">
+          <div class="text-sm text-amber-200">คะแนนรวมที่คุณได้</div>
+          <div id="final-score" class="text-6xl font-black text-yellow-300 my-2">0</div>
+          
+          <div class="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-amber-800">
+            <div>
+              <div class="text-xs text-green-300">👍 ตีถูกต้อง (แม่ ก กา)</div>
+              <div id="stat-correct" class="text-2xl font-bold text-white">0 ครั้ง</div>
+            </div>
+            <div>
+              <div class="text-xs text-red-300">❌ ตีผิดพลาด (มีตัวสะกด)</div>
+              <div id="stat-wrong" class="text-2xl font-bold text-white">0 ครั้ง</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ปุ่มเล่นอีกครั้ง -->
+        <button id="btn-restart" class="btn-bounce bg-emerald-500 hover:bg-emerald-400 text-white font-black text-large px-12 py-3 rounded-full border-4 border-emerald-300 flex items-center gap-3 transform hover:scale-105 mx-auto">
+          <span>🔄 เล่นอีกครั้งนะ</span>
+        </button>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- 💡 ตัวบ่งชี้ตำแหน่ง "ค้อนวิเศษ" ของผู้เล่น 2 มืด (ซ่อนไว้ก่อนจนกว่ากล้องจับเจอ) -->
+  <div id="hammer-left" class="absolute pointer-events-none z-50 text-6xl hidden transition-all duration-75 select-none" style="width: 80px; height: 80px; transform: translate(-50%, -50%);">
+    <!-- ค้อนซ้าย -->
+    🔨
+  </div>
+  <div id="hammer-right" class="absolute pointer-events-none z-50 text-6xl hidden transition-all duration-75 select-none" style="width: 80px; height: 80px; transform: translate(-50%, -50%);">
+    <!-- ค้อนขวา -->
+    🔨
+  </div>
+
+  <script>
+    // ==========================================
+    // คลังคำศัพท์ในการเรียนรู้
+    // ==========================================
+    const WORD_BANK = {
+      koka: ["ปลา", "หมา", "ตา", "ขา", "ปู", "งู", "หู", "มือ", "เสือ", "เรือ", "ไก่", "นา", "ดี", "สี", "ผี", "ชา", "แกะ", "เต่า", "แพะ", "ม้า"],
+      spelled: ["เดือน", "นก", "ปาก", "กิน", "ลม", "ฝน", "คน", "บ้าน", "นอน", "จาน", "แมว", "ช้าง", "ลิง", "เป็ด", "กบ", "ชาม", "พัด", "ดิน", "เรียน", "ส้ม"]
+    };
+
+    // ==========================================
+    // การจำลองระบบเสียงด้วย Web Audio API
+    // ==========================================
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    function playSound(type) {
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      if (type === 'hit-correct') {
+        // เสียงตีถูก: เสียงใสสั่น ปิ๊ง!
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+        osc.frequency.exponentialRampToValueAtTime(1046.50, audioCtx.currentTime + 0.15); // C6
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+      } else if (type === 'hit-wrong') {
+        // เสียงตีผิด: เสียงตึก ทื่อ ๆ แป่ว
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(60, audioCtx.currentTime + 0.3);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+      } else if (type === 'mole-up') {
+        // เสียงตัวตุ่นโผล่: ปุ๊ป
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(200, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(450, audioCtx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.15);
+      } else if (type === 'game-over') {
+        // เสียงจบน่ารักๆ
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+        osc.frequency.setValueAtTime(400, audioCtx.currentTime + 0.1);
+        osc.frequency.setValueAtTime(500, audioCtx.currentTime + 0.2);
+        osc.frequency.setValueAtTime(600, audioCtx.currentTime + 0.3);
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.6);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.6);
+      }
+    }
+
+    // ==========================================
+    // ตัวแปรควบคุมสถานะของเกม
+    // ==========================================
+    let score = 0;
+    let countCorrect = 0;
+    let countWrong = 0;
+    let timeLeft = 60;
+    let gameInterval = null;
+    let moleActiveTimer = null;
+    let isPlaying = false;
+    
+    // โครงสร้างข้อมูลสำหรับ 9 หลุม
+    const moleStates = Array(9).fill(null).map(() => ({
+      up: false,
+      word: "",
+      isKoka: false,
+      cooldown: false
+    }));
+
+    // ดึง Element ต่าง ๆ ในหน้าจอ
+    const screenStart = document.getElementById('start-screen');
+    const screenGame = document.getElementById('game-screen');
+    const screenEnd = document.getElementById('end-screen');
+    const btnStart = document.getElementById('btn-start');
+    const btnRestart = document.getElementById('btn-restart');
+    const scoreDisplay = document.getElementById('score-display');
+    const timeDisplay = document.getElementById('time-display');
+    const finalScore = document.getElementById('final-score');
+    const statCorrect = document.getElementById('stat-correct');
+    const statWrong = document.getElementById('stat-wrong');
+    const gradeComment = document.getElementById('grade-comment');
+    const cameraWarning = document.getElementById('camera-warning');
+    const hammerLeft = document.getElementById('hammer-left');
+    const hammerRight = document.getElementById('hammer-right');
+
+    const videoElement = document.getElementById('webcam');
+    const overlayCanvas = document.getElementById('camera-overlay');
+    const overlayCtx = overlayCanvas.getContext('2d');
+
+    // ==========================================
+    // ระบบ MediaPipe Hands & ตรวจจับการทุบตุ่น
+    // ==========================================
+    let lastWarnTime = 0;
+
+    // เริ่มสร้างออบเจกต์ Hands
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    // ตั้งค่าพารามิเตอร์ของแบบจำลองมือเบาที่สุด เพื่อลื่นไหลบนฮาร์ดแวร์ทั่วไป
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    hands.onResults(onHandResults);
+
+    // ทำการรับรูปภาพจากกล้องเว็บแคมส่งให้แบบจำลองประมวลผล
+    function onHandResults(results) {
+      // ปรับขนาดแคนวาสให้เท่ากับวิดีโอ
+      if (overlayCanvas.width !== videoElement.videoWidth) {
+        overlayCanvas.width = videoElement.videoWidth;
+        overlayCanvas.height = videoElement.videoHeight;
+      }
+
+      overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+      let foundHands = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+
+      if (!foundHands) {
+        // หากไม่มีมือ แสดงข้อความเตือนให้ยกมือ
+        cameraWarning.classList.remove('hidden');
+        hammerLeft.classList.add('hidden');
+        hammerRight.classList.add('hidden');
+      } else {
+        cameraWarning.classList.add('hidden');
+
+        // ตรวจพิกัดมือ (ไม่เกิน 2 มือ)
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+          // ใช้พิกัดปลายนิ้วชี้ (Landmark ลำดับที่ 8) เป็นจุดตีตุ่น
+          const indexFingerTip = landmarks[8];
+          
+          // แปลงพิกัดแบบสัมพัทธ์ (0 ถึง 1) เป็นพิกัดหน้าจอพิกเซลแบบสลับซ้ายขวา (Mirrored)
+          const posX = (1 - indexFingerTip.x) * window.innerWidth;
+          const posY = indexFingerTip.y * window.innerHeight;
+
+          // เลือกค้อนซ้ายหรือขวาตามลำดับมือ
+          const currentHammer = index === 0 ? hammerLeft : hammerRight;
+          currentHammer.classList.remove('hidden');
+          currentHammer.style.left = `${posX}px`;
+          currentHammer.style.top = `${posY}px`;
+
+          // สุ่มแอนิเมชันให้หัวค้อนสั่นหรือขยับเหมือนทุบตลอดเวลานิดๆ เพื่อความสนุกสนาน
+          currentHammer.style.transform = `translate(-50%, -50%) rotate(${Math.sin(Date.now() / 50) * 15}deg)`;
+
+          // วาดจุดสีน่ารักบนปลายนิ้วผู้เล่นในช่องส่องกล้องเล็กๆ
+          if (overlayCtx) {
+            overlayCtx.fillStyle = '#ef4444';
+            overlayCtx.beginPath();
+            overlayCtx.arc(indexFingerTip.x * overlayCanvas.width, indexFingerTip.y * overlayCanvas.height, 8, 0, 2 * Math.PI);
+            overlayCtx.fill();
+          }
+
+          // เช็คการชนกัน (Collision Detection) ระหว่างนิ้วมือกับตัวตุ่น
+          if (isPlaying) {
+            checkMoleHit(posX, posY);
+          }
+        });
+      }
+    }
+
+    // ฟังก์ชันตรวจสอบการทุบตัวตุ่น
+    function checkMoleHit(cursorX, cursorY) {
+      const moleElements = document.querySelectorAll('.mole-container');
+      
+      moleElements.forEach((el) => {
+        const id = parseInt(el.getAttribute('data-hole-id'));
+        const state = moleStates[id];
+
+        // ตรวจสอบเฉพาะตัวตุ่นที่โผล่ขึ้นมาแล้วเท่านั้น
+        if (state.up && !state.cooldown) {
+          const rect = el.getBoundingClientRect();
+          
+          // ค้นหาพื้นที่ทับซ้อน (ชนกัน) ระหว่างค้อนกับตำแหน่งตัวตุ่น
+          const isHit = (
+            cursorX >= rect.left &&
+            cursorX <= rect.right &&
+            cursorY >= rect.top &&
+            cursorY <= rect.bottom
+          );
+
+          if (isHit) {
+            handleHit(id, el);
+          }
+        }
+      });
+    }
+
+    // จัดการเมื่อตีถูกหรือผิด
+    function handleHit(id, el) {
+      const state = moleStates[id];
+      state.cooldown = true; // ป้องกันการตีซ้ำถี่ ๆ ในรอบเดียว
+
+      const moleSprite = el.querySelector('.mole-sprite');
+      const wordTag = el.querySelector('.word-tag');
+
+      // แสดงเอฟเฟกต์ทุบมุดตัวตุ่น
+      moleSprite.classList.add('hit');
+
+      // ตรวจสอบว่าคำนั้นใช่ "แม่ ก กา" (ไม่มีตัวสะกด) หรือไม่
+      const scoreChange = state.isKoka ? 10 : -5;
+      
+      if (state.isKoka) {
+        score += 10;
+        countCorrect++;
+        playSound('hit-correct');
+        wordTag.style.backgroundColor = '#22c55e'; // สีเขียว
+        wordTag.style.color = '#ffffff';
+        createScoreFeedback(el, "+10", "text-green-500");
+      } else {
+        score = Math.max(0, score - 5); // ไม่ลดต่ำกว่าศูนย์
+        countWrong++;
+        playSound('hit-wrong');
+        wordTag.style.backgroundColor = '#ef4444'; // สีแดง
+        wordTag.style.color = '#ffffff';
+        createScoreFeedback(el, "-5", "text-red-500");
+      }
+
+      // อัปเดตคะแนนทันทีบนบอร์ดเกม
+      scoreDisplay.textContent = score;
+
+      // ปล่อยให้แสดงภาพโดนตีสักพักแล้วค่อยมุดลงไปจริง
+      setTimeout(() => {
+        moleSprite.classList.remove('up', 'hit');
+        state.up = false;
+        state.cooldown = false;
+      }, 300);
+    }
+
+    // ฟังก์ชันสร้างตัวเลขคะแนนลอยกระเด็นขึ้น
+    function createScoreFeedback(parentEl, text, colorClass) {
+      const feedback = document.createElement('div');
+      feedback.className = `score-feedback ${colorClass}`;
+      feedback.innerText = text;
+      parentEl.appendChild(feedback);
+
+      // ลบออกหลังจากเล่นเอฟเฟกต์แอนิเมชันจบแล้ว
+      setTimeout(() => {
+        feedback.remove();
+      }, 800);
+    }
+
+    // เริ่มดึงข้อมูลจากกล้องเว็บแคมผ่าน MediaPipe CameraUtils
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        await hands.send({ image: videoElement });
+      },
+      width: 640,
+      height: 480
+    });
+
+    camera.start().catch((err) => {
+      console.error("Camera start failed: ", err);
+      // หากผู้เล่นยังไม่ได้กดแชร์กล้อง หรืออุปกรณ์ไม่มีกล้อง
+      alert("ไม่พบกล้องเว็บแคม หรือยังไม่ได้อนุญาตการใช้กล้อง! ตัวเกมต้องการกล้องหน้าเพื่อประมวลผลการเคลื่อนไหว (AR Whack-a-Mole)");
+    });
+
+    // ==========================================
+    // ระบบควบคุมความเร็วและแอนิเมชันของตัวตุ่น
+    // ==========================================
+    
+    // สุ่มเลือกคำมาแสดงและระบุความถูกต้อง
+    function getRandomWord() {
+      // 55% เป็นคำแม่ ก กา ที่ไม่มีตัวสะกด และที่เหลือเป็นคำมีตัวสะกด
+      const isKoka = Math.random() < 0.55;
+      const list = isKoka ? WORD_BANK.koka : WORD_BANK.spelled;
+      const word = list[Math.floor(Math.random() * list.length)];
+      return { word, isKoka };
+    }
+
+    // ควบคุมการโผล่และสุ่มมุดของตัวตุ่นแต่ละหลุม
+    function triggerMoleCycle() {
+      if (!isPlaying) return;
+
+      // หาหลุมที่ว่างอยู่ (ไม่โผล่และไม่ติด cooldown)
+      const emptyHoles = [];
+      moleStates.forEach((state, idx) => {
+        if (!state.up && !state.cooldown) {
+          emptyHoles.push(idx);
+        }
+      });
+
+      // หากมีหลุมว่าง และสุ่มแล้วทำงาน (เพิ่มโอกาสให้ขึ้นถี่ขึ้นตามช่วงเวลาที่เหลือน้อย)
+      const baseProbability = timeLeft > 20 ? 0.4 : 0.65;
+      if (emptyHoles.length > 0 && Math.random() < baseProbability) {
+        // เลือกหลุมที่จะโผล่แบบสุ่ม
+        const randomHoleIdx = emptyHoles[Math.floor(Math.random() * emptyHoles.length)];
+        const holeState = moleStates[randomHoleIdx];
+        const { word, isKoka } = getRandomWord();
+
+        holeState.up = true;
+        holeState.word = word;
+        holeState.isKoka = isKoka;
+
+        // ดึง DOM Element ไปแก้ไขคำศัพท์
+        const holeEl = document.querySelector(`[data-hole-id="${randomHoleIdx}"]`);
+        const tag = holeEl.querySelector('.word-tag');
+        const sprite = holeEl.querySelector('.mole-sprite');
+
+        tag.innerText = word;
+        // รีเซ็ตป้ายสีคำ
+        tag.style.backgroundColor = '#ffffff';
+        tag.style.color = '#1e293b';
+
+        // โผล่ขึ้นมา!
+        sprite.classList.add('up');
+        playSound('mole-up');
+
+        // สุ่มเวลาค้างอยู่บนหลุม (1 ถึง 1.8 วินาที ยิ่งเวลาน้อย ยิ่งมุดเร็วขึ้น)
+        const delayMax = timeLeft > 20 ? 1800 : 1200;
+        const delayMin = timeLeft > 20 ? 1000 : 700;
+        const holdTime = Math.random() * (delayMax - delayMin) + delayMin;
+
+        setTimeout(() => {
+          // ถ้ามุดเองตามปกติและยังไม่ถูกคนทุบ
+          if (holeState.up && !holeState.cooldown) {
+            sprite.classList.remove('up');
+            holeState.up = false;
+          }
+        }, holdTime);
+      }
+
+      // ตั้งค่ารันฟังก์ชันต่อไป (ความเร็วที่วนลูปจะเพิ่มขึ้นเมื่อเวลาน้อยลง)
+      const nextSpawnInterval = timeLeft > 25 ? 800 : 500;
+      moleActiveTimer = setTimeout(triggerMoleCycle, nextSpawnInterval);
+    }
+
+    // ==========================================
+    // ฟังก์ชันหลักในการเริ่ม-สิ้นสุดเกม
+    // ==========================================
+    function startGame() {
+      // รีเซ็ตค่าเริ่มต้น
+      score = 0;
+      timeLeft = 60;
+      countCorrect = 0;
+      countWrong = 0;
+      isPlaying = true;
+      scoreDisplay.textContent = "0";
+      timeDisplay.textContent = "60";
+      timeDisplay.classList.remove('time-blink');
+
+      // ปิดเสียงและหน้าจอเก่า
+      screenStart.classList.add('hidden');
+      screenEnd.classList.add('hidden');
+      screenGame.classList.remove('hidden');
+
+      // เริ่มเสียงเอฟเฟกต์เกมน่ารัก
+      playSound('mole-up');
+
+      // ลูปจับเวลานับถอยหลังเกมส์
+      gameInterval = setInterval(() => {
+        timeLeft--;
+        timeDisplay.textContent = timeLeft;
+
+        // ช่วงเวลา 10 วินาทีสุดท้าย ตัวเลขเวลากระพริบเตือนสีแดง
+        if (timeLeft <= 10) {
+          timeDisplay.classList.add('time-blink');
+        }
+
+        if (timeLeft <= 0) {
+          endGame();
+        }
+      }, 1000);
+
+      // เริ่มสุ่มตัวตุ่นตัวแรก
+      triggerMoleCycle();
+    }
+
+    function endGame() {
+      isPlaying = false;
+      clearInterval(gameInterval);
+      clearTimeout(moleActiveTimer);
+
+      // มุดตุ่นทุกตัวที่เหลือลง
+      moleStates.forEach((state, idx) => {
+        state.up = false;
+        state.cooldown = false;
+        const sprite = document.querySelector(`[data-hole-id="${idx}"] .mole-sprite`);
+        if (sprite) sprite.classList.remove('up', 'hit');
+      });
+
+      // ดึงเสียงสรุปยอดจบเกม
+      playSound('game-over');
+
+      // กำหนดคำชมตามผลงานของเด็กๆ
+      let comment = "พยายามอีกนิดนะคนเก่ง! มาทบทวน แม่ ก กา กันใหม่นะ";
+      if (score >= 120) {
+        comment = "สุดยอดมากเลยครับ! แม่ ก กา จำได้อย่างแม่นยำมาก 🥇🏆";
+      } else if (score >= 60) {
+        comment = "ยอดเยี่ยมมากครับเด็ก ๆ ! รู้จัก แม่ ก กา ดีมากแล้วนะ 👍🎉";
+      }
+
+      // แสดงผลหน้าจอวิเคราะห์สถิติ
+      gradeComment.innerText = comment;
+      finalScore.innerText = score;
+      statCorrect.innerText = `${countCorrect} ครั้ง`;
+      statWrong.innerText = `${countWrong} ครั้ง`;
+
+      screenGame.classList.add('hidden');
+      screenEnd.classList.remove('hidden');
+    }
+
+    // ผูกเหตุการณ์คลิกปุ่มต่าง ๆ
+    btnStart.addEventListener('click', startGame);
+    btnRestart.addEventListener('click', startGame);
+
+  </script>
+</body>
+</html>
